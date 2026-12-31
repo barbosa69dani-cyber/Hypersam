@@ -1,41 +1,50 @@
-name: Build APK
-
+name: Gerar APK HyperSam
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+  push:
 
 jobs:
-  build:
+  apk:
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Extrair o projeto
-        run: tar -xf projeto.tar.xz
-
-      - name: Baixar o apktool
-        run: wget -q https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar -O apktool.jar
-
-      - name: Compilar, alinhar e assinar
         run: |
-          set -e
-          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-          mkdir -p build
-          java -jar apktool.jar b source -o build/unsigned.apk
-          "$BT/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
-          "$BT/apksigner" sign --ks keystore --ks-key-alias evolution \
-            --ks-pass pass:evolution123 --key-pass pass:evolution123 \
-            --out build/HyperSam-Evolution.apk build/aligned.apk
-          "$BT/apksigner" verify -v build/HyperSam-Evolution.apk
+          if [ -f projeto.tar.xz ]; then tar -xJf projeto.tar.xz; fi
+          test -f source/apktool.yml || { echo "::error::Pasta source nao encontrada"; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - name: Compilar
+        run: |
+          curl -fsSL -o apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.9.3/apktool_2.9.3.jar
+          java -jar apktool.jar b source -o sem-assinatura.apk
+
+      - name: Alinhar e assinar
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > chave.jks
+          else
+            echo "::warning::Sem keystore nos secrets, usando chave de teste"
+            keytool -genkeypair -keystore chave.jks -storepass android -keypass android -alias teste -keyalg RSA -keysize 2048 -validity 10000 -dname CN=Teste
+            KS_PASS=android; KEY_PASS=android; KEY_ALIAS=teste
+          fi
+          export KS_PASS KEY_PASS
+          "$BT/zipalign" -p -f 4 sem-assinatura.apk alinhado.apk
+          "$BT/apksigner" sign --ks chave.jks --ks-pass env:KS_PASS ${KEY_ALIAS:+--ks-key-alias "$KEY_ALIAS"} ${KEY_PASS:+--key-pass env:KEY_PASS} --out HyperSam-V2.apk alinhado.apk
+          "$BT/apksigner" verify HyperSam-V2.apk
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: HyperSam-Evolution
-          path: build/HyperSam-Evolution.apk
+          name: HyperSam-V2
+          path: HyperSam-V2.apk
